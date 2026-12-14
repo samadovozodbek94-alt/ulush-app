@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "Ulush — Uy xarajatlari",
+  "short_name": "Ulush",
+  "lang": "uz",
+  "dir": "ltr",
+  "description": "Uy xarajatlarini sheriklaringiz bilan bo‘lishing va haftalik hisobni yuriting.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f7fc",
+  "theme_color": "#f4f5ff",
+  "icons": [
+    {"src":"/ulush-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"/ulush-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"/ulush-maskable.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}

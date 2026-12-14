@@ -1,0 +1,9 @@
+<svg width="512" height="512" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="brand" x1="0" x2=".6" y1="0" y2="1"><stop stop-color="#876cff"/><stop offset="1" stop-color="#513bce"/></linearGradient></defs>
+<path fill="url(#brand)" d="M0 0h44v44H0z"/>
+<path fill="white" fill-rule="evenodd" d="M9 20Q9 18 11 16.5l8.6-7q2.4-2 4.8 0l8.6 7q2 1.5 2 3.5v11q0 4-4 4H13q-4 0-4-4Z
+M18.1 19h2q1.2 0 1.2 1.2v2q0 1.2-1.2 1.2h-2q-1.2 0-1.2-1.2v-2q0-1.2 1.2-1.2Z
+M24.1 19h2q1.2 0 1.2 1.2v2q0 1.2-1.2 1.2h-2q-1.2 0-1.2-1.2v-2q0-1.2 1.2-1.2Z
+M18.1 25h2q1.2 0 1.2 1.2v2q0 1.2-1.2 1.2h-2q-1.2 0-1.2-1.2v-2q0-1.2 1.2-1.2Z
+M24.1 25h2q1.2 0 1.2 1.2v2q0 1.2-1.2 1.2h-2q-1.2 0-1.2-1.2v-2q0-1.2 1.2-1.2Z"/>
+</svg>
