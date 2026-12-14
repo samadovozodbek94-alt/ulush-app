@@ -1,0 +1,25 @@
+{
+  "name": "aged-term-fe78ulush-telegram-bot",
+  "main": "../dist/bot.js",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "keep_vars": true,
+  "observability": {
+    "enabled": true
+  },
+  "d1_databases": [
+    {
+      "binding": "MAIN",
+      "database_name": "ulush-main-db",
+      "database_id": "9a4f38df-4e01-473e-abb7-496413d8291c"
+    },
+    {
+      "binding": "DB",
+      "database_name": "ulush-bot-db",
+      "database_id": "007ff30c-4ffd-426c-89be-4395bf9cd564"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  }
+}
