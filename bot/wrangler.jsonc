@@ -1,3 +1,4 @@
+// Ulush Telegram Bot v15
 {
   "name": "aged-term-fe78ulush-telegram-bot",
   "main": "../dist/bot.js",
