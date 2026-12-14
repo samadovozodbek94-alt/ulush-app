@@ -1,0 +1,18 @@
+{
+  "name": "ulush",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "keep_vars": true,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ulush-main-db",
+      "database_id": "9a4f38df-4e01-473e-abb7-496413d8291c"
+    }
+  ],
+  "services": [
+    { "binding": "BOT", "service": "aged-term-fe78ulush-telegram-bot" }
+  ]
+}
