@@ -24,3 +24,4 @@ Bot uchun Cloudflare Secrets ichida TG_BRIDGE_SECRET, ULUSH_RELAY_KEY va BOT_TOK
 - drizzle — jadval tuzilmasi. Ishlayotgan bazada qayta bajarmang.
 
 Bu manba kodi nusxasi. Haqiqiy ma’lumotlar, tokenlar va avtomatik deploy sozlamalari kiritilmagan. Cloudflare bilan ulashda avval mavjud bog‘lanishlar va jadvalni tekshiring.
+Ulush 15 — GitHub va Cloudflare integratsiyasi.
