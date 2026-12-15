@@ -76,7 +76,8 @@ const modes = {
 const params = new URLSearchParams(location.hash.slice(1));
 const saved = () => {
   try {
-    return localStorage.getItem('ulush-device') || '';
+    const k=localStorage.getItem('ulush-device') || '';
+    return /^[a-f0-9]{64}$/.test(k)?k:'';
   } catch {
     return '';
   }
@@ -86,7 +87,15 @@ function Welcome({ act, error, busy }) {
     params.has('uy')
       ? 'join'
       : 'login');
-  const [key, set] = useState(saved);
+  const [device,rememberDevice]=useState(saved);
+  const [key,set]=useState('');
+  const [manual,change]=useState(false);
+  const known=mode==='login' && device && !manual;
+  function forget(){
+    if(!confirm('Kirish kaliti yoki tiklash kodi sizda bormi? Bu qurilmadan kalit o‘chiriladi.'))return;
+    try{localStorage.removeItem('ulush-device');rememberDevice('');set('');change(false)}
+    catch{alert('Kalitni o‘chirib bo‘lmadi. Brauzer sozlamalarini tekshiring.')}
+  }
   return (
     <div className="lobby">
       <div className="entry">
@@ -110,12 +119,12 @@ function Welcome({ act, error, busy }) {
               ))}
           </div>
           <form
-            key={mode}
+            key={mode+String(!!known)+String(!!device)} autoComplete="off"
             className="stack"
             onSubmit={(e) => {
               e.preventDefault();
               const data = Object.fromEntries(new FormData(e.currentTarget));
-              act({ op: mode, ...data }, key.trim());
+              act({ op: mode, ...data }, mode==='login'?(known?device:key.trim()):'');
             }}
           >
             <h2>{modes[mode]}</h2>
@@ -142,13 +151,19 @@ function Welcome({ act, error, busy }) {
                 <input required name="name" maxLength={28} placeholder="Ism va familiya" />
               </label>
             )}
-            {mode === 'login' && (
+            {mode==='login' && device && <div className="stack">
+              <strong>{known?'✓ Kirish kaliti saqlangan':'Boshqa profilga kirish'}</strong>
+              {known && <p className="muted">PIN o‘rnatgan bo‘lsangiz, faqat 4 ta raqamni kiriting.</p>}
+              <button type="button" disabled={busy} className="link" onClick={()=>{set('');change(!manual)}}>{known?'Boshqa profilga kirish':'Saqlangan profilga qaytish'}</button>
+              <button type="button" disabled={busy} className="link" onClick={forget}>Bu qurilmada kalitni unutish</button>
+            </div>}
+            {mode === 'login' && !known && (
               <label className="field">
                 Shaxsiy kirish kaliti
                 <input
                   type="password"
                   required
-                  value={key}
+                  autoComplete="off" value={key}
                   onChange={(e) => set(e.target.value)}
                   placeholder="Profil kalitini joylang"
                 />
@@ -167,7 +182,7 @@ function Welcome({ act, error, busy }) {
               </small>
               <input
                 type="password"
-                name="pin"
+                name="pin" autoComplete="off" autoFocus={!!known}
                 inputMode="numeric"
                 maxLength={4}
                 pattern="[0-9]{4}"
@@ -175,9 +190,10 @@ function Welcome({ act, error, busy }) {
               />
             </label>
             <label className="inlinecheck">
-              <input type="checkbox" name="remember" defaultChecked={!!saved()} />
+              <input type="checkbox" name="remember" defaultChecked={!!known} />
               Bu qurilmada kalitni saqlash
             </label>
+            <small className="muted">Faqat shaxsiy qurilmangizda belgilang. PIN bo‘lmasa, saqlangan kalit bilan darhol kirish mumkin.</small>
             {error && <p role="alert">{error}</p>}
             <button disabled={busy} className="btn primary">
               {busy ? 'Kuting…' : modes[mode]} <ArrowRight />
@@ -186,7 +202,7 @@ function Welcome({ act, error, busy }) {
           {['login','recover'].includes(mode) && <button type="button" className="link mt-4" disabled={busy} onClick={()=>pick(mode==='login'?'recover':'login')}>
             {mode==='login'?'Kalit yo‘qoldimi? Profilni tiklash':'Kirishga qaytish'}
           </button>}
-          <p className="muted text-xs mt-4">Ulush 16.0</p>
+          <p className="muted text-xs mt-4">Ulush 16.1.1</p>
         </div>
       </div>
     </div>
@@ -322,7 +338,7 @@ function Setup({ v, act, open, logout, credential }) {
     ref = useRef();
   return (
     <main className="wrap slim">
-      <h1>Sozlamalar</h1><p className="muted mb-3">Ulush 16.0</p>
+      <h1>Sozlamalar</h1><p className="muted mb-3">Ulush 16.1.1</p>
       <section className="card stack">
         <div className="between">
           <h2>{v.title}</h2>
@@ -564,10 +580,7 @@ function Main() {
     show(m ? { ...m, rev: v.rev,start:v.db.start,roster:roster(v.db) } : null);
   };
   function logout() {
-    if(!confirm('Chiqsangiz, qurilmadagi kirish kaliti o‘chadi. Kirish kaliti yoki tiklash kodini saqladingizmi?'))return;
-    try {
-      localStorage.removeItem('ulush-device');
-    } catch {}
+    if(!saved()&&!confirm('Kalit saqlanmagan. Kirish kaliti yoki tiklash kodini nusxaladingizmi?'))return;
     location.replace('/');
   }
   async function request(a, credential = auth.current.key) {
@@ -600,8 +613,9 @@ function Main() {
         auth.current.key = r.key;
         try {
           if (a.remember) localStorage.setItem('ulush-device', r.key);
-          else localStorage.removeItem('ulush-device');
-        } catch {}
+          else if(saved()===r.key || a.op==='recover')localStorage.removeItem('ulush-device');
+          if(a.remember&&saved()!==r.key)throw Error();
+        } catch {alert('Kalitni saqlash sozlamasini o‘zgartirib bo‘lmadi. Brauzerda sayt ma’lumotlarini saqlashga ruxsat bering. Kalitni Sozlamalar orqali nusxalab oling.')}
         history.replaceState(null, '', '/');
         params.delete('uy');
       }
