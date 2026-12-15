@@ -64,9 +64,9 @@ export function parseExpense(text, db, me) {
     }
   }
   people.sort((a, b) => a - b);
-  const lines = body.split(/[,\n]/).map((row) => {
+  const lines = body.replace(/[\u202f\u00a0]/g,' ').replace(/(\d),(?=\d{3}(?:,|\s|$))/g,'$1').replace(/\s(\d+)(?:[.,](\d{1,3}))?\s*(k|ming|mln)(?=\s*(?:,|\n|$))/gi,(_,a,b='',unit)=>' '+a+b.padEnd(unit.toLowerCase()==='mln'?6:3,'0')).split(/[,\n]/).map((row) => {
     const m = /^(.+?)\s+(\d{1,3}(?: \d{3})+|\d+)(?:\s*so['‘’ʻʼ]?m)?$/i.exec(row.trim());
-    if (!m || !m[1].trim() || m[1].length > 72 || !isAmount(Number(m[2].replaceAll(' ', ''))))
+    if (!m || !m[1].trim() || /(?:^|\s)\d+[.,]?$/u.test(m[1]) || m[1].length > 72 || !isAmount(Number(m[2].replaceAll(' ', ''))))
       userError('Nom va musbat summani yozing. Masalan, Non 12000, Tuxum 24000');
     return { name: m[1].trim(), amount: Number(m[2].replaceAll(' ', '')) };
   });
@@ -126,10 +126,12 @@ export function report(w, mode = '/hisobot') {
   return lines.join('\n');
 }
 const help = [
-  'Ulush · Buyruqlar',
+  'Ulush 16.1 · Buyruqlar',
   '/shaxsiy — faqat o‘zim uchun, masalan shaxsiy taksi 25000',
   '/xarajat Non 12000 — umumiyga darhol yozish',
   'Oddiy xabarni umumiyga yozishdan oldin tasdiqlang. /bekor — bekor qilish.',
+  '/tarix — oxirgi xaridlar',
+  '12k, 25 ming, 1.5 mln yozish mumkin. ☑ tugmasi bilan sherikni olib tashlang.',
   '/qarz — to‘lovni belgilash yoki bekor qilish',
   '/balans — sheriklar balansi',
   '/tolovlar — ochiq va yopilgan to‘lovlar',
@@ -287,10 +289,10 @@ export async function processBot(body,env,commit,replica=null){
         if (![0,t.from,t.to].includes(me)) continue;
         const paid = paidFor(db,t);
         const label = db.profiles[t.from].name+' → '+db.profiles[t.to].name+' · '+sum(t.value);
-        const token = (await digest(JSON.stringify([id,me,rev,db.start,t.from,t.to,t.value,!!paid,t.paymentId,t.at]))).slice(0,16);
+        const token = (await digest(JSON.stringify([id,me,owner.payNonce,db.expenses.map(e=>e.stamp),db.payments,db.start,t.from,t.to,t.value,!!paid,t.paymentId,t.at]))).slice(0,16);
         const button = (paid ? '/bekor_' : '/tolandi_') + token;
         if (cmd === button) selected = {t,paid,label};
-        lines.push('',label,paid ? '✅ To‘landi · '+db.profiles[paid.by].name+' · '+date(paid.at)+'\nBekor qilish uchun bosing' : 'To‘ladim deb belgilash uchun bosing', button);
+        lines.push('',label,paid ? '✅ To‘landi · '+db.profiles[paid.by].name+' · '+date(paid.at)+'\nBekor qilish uchun bosing' : (t.to===me?'Pulni oldim':t.from===me?'Pulni berdim':'To‘lovni belgilash')+' · tasdiqlash uchun bosing', button);
         count++;
       }
       if (!action) {
@@ -309,9 +311,13 @@ export async function processBot(body,env,commit,replica=null){
     try {
       if (selected) {
         const { t, paid, label } = selected;
+        const before=calculate(db.expenses,db.profiles.length,db.payments).rows;
         changePayment(db,t,me);
+        const after=calculate(db.expenses,db.profiles.length,db.payments).rows;
         message = (paid ? 'To‘lov belgisi bekor qilindi' : '✅ To‘landi deb belgilandi') +
           '\n' + label + '\nBelgilagan: ' + db.profiles[me].name + '\nTo‘lovlarni boshqarish: /qarz';
+        message+='\n'+[t.from,t.to].map(n=>db.profiles[n].name+' · '+sum(before[n].net)+' → '+sum(after[n].net)).join('\n');
+        owner.payNonce=randomId();members[me].receipt={update:u.update_id,text:message};
       } else if (cmd === '/guruh') {
         if (me !== 0 || !groupId(env)) return send('Faqat admin sozlangan guruhga yubora oladi.');
         enqueue(members, db, env, 'group');

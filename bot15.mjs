@@ -27,13 +27,8 @@ async function secret(e) {
 }
 async function send(e, j) {
   if (!j?.text) return;
-  const keyboard = [
-    ['Xarajat qo‘shish', 'Shaxsiy'],
-    ['Qarz to‘ladim', 'To‘lovlar'],
-    ['Balans', 'Hisobot'],
-    ['Yordam'],
-  ];
-  if (j.group) keyboard.push(['Guruhga yuborish']);
+  const keyboard=j.keyboard||[['🛒 Umumiy xarid','🔒 Shaxsiy'],['📊 Balans','🤝 Qarzlar'],['📋 Hisobot','📖 Tarix'],['⚙️ Sozlamalar','❓ Yordam']];
+  if(j.group&&!j.keyboard)keyboard.push(['Guruhga yuborish']);
   const chars = Array.from(j.text);
   for (let i = 0; i < chars.length; i += 1900){
     await tg(e, 'sendMessage', {
@@ -71,7 +66,7 @@ export default {
   async fetch(req, e, ctx) {
     const path = new URL(req.url).pathname;
     if (req.method === 'GET' && path === '/')
-      return new Response(e.MAIN?'Ulush 16.0 · Telegramda /start yuboring.':'MAIN ulanmagan');
+      return new Response(e.MAIN?'Ulush 16.1 · Telegramda /start yuboring.':'MAIN ulanmagan');
     if (
       req.method !== 'POST' ||
       !e.ULUSH_RELAY_KEY ||
@@ -104,7 +99,7 @@ export default {
       ctx.waitUntil(drain(e));
       return new Response('OK');
     } catch (err) {
-      console.error('Ulush 16.0', /^HTTP \d+$/.test(err.message) ? err.message : 'Ulanish xatosi');
+      console.error('Ulush 16.1', /^HTTP \d+$/.test(err.message) ? err.message : 'Ulanish xatosi');
       return new Response('Qayta urining', { status: 503 });
     }
   },

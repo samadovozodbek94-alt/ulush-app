@@ -529,7 +529,7 @@ export async function api14(req, env, ctx, input) {
     }
   } else if (op === 'unlink') {
     if(admin)h.group=null;
-    delete m.draft; delete m.waitPersonal; delete m.tg;
+    delete m.draft; delete m.waitPersonal;delete m.pick;delete m.saved;delete m.receipt; delete m.tg;
     delete m.code;
     delete m.groupCode;
   } else if (op === 'ungroup') {
@@ -598,8 +598,9 @@ async function kick(env) {
 async function incoming(env, u, groupAdmin) {
   const D = env.DB,
     msg = u?.message,
-    t = msg?.text?.trim() || '',
+
     from = String(msg?.from?.id);
+  let t=msg?.text?.trim()||'';
   if (
     !t ||
     msg.from?.is_bot ||
@@ -626,15 +627,68 @@ async function incoming(env, u, groupAdmin) {
     return reply('Profil ulangan. Boshqa profil uchun avval /uzish buyrug‘ini yuboring.');
   const [h, i, m] = start ? await find(D, 'code', await digest(start[1])) : linked;
   if (!h) return reply('Ulush → Sozlamalar → Telegram bo‘limidan bir martalik kod oling.');
+  const menu=(text,keyboard)=>({...reply(text),linked:true,keyboard,group:i===0&&!!h.group});
+  const pairs=a=>a.reduce((r,x,k)=>{if(k%2===0)r.push([]);r.at(-1).push(x);return r},[]);
+  const map={'🛒 Umumiy xarid':'Xarajat qo‘shish','🔒 Shaxsiy':'Shaxsiy','📊 Balans':'Balans','🤝 Qarzlar':'Qarz to‘ladim','📋 Hisobot':'Hisobot','📖 Tarix':'/tarix','❓ Yordam':'Yordam','❌ Bekor qilish':'/bekor','⚙️ Sozlamalar':'/sozlama'};
+  if(Object.hasOwn(map,t))t=map[t];
+  const key=/^✅ Saqlash · ([a-f0-9]{8})$/.exec(t);
+  if(key){
+    if(m.saved?.some(x=>x.token.startsWith(key[1])))return menu('Avval saqlangan. /hisobot');
+    if(!m.draft?.token.startsWith(key[1]))return menu('Bu tugma eskirgan. /tarix');
+    t='/umumiy_'+m.draft.token;
+  }
+  if(m.saved?.some(x=>x.update===u.update_id||x.source===u.update_id||t==='/umumiy_'+x.token))
+    return menu('✅ Bu xarid avval saqlangan. /tarix');
+  if(m.receipt?.update===u.update_id)return menu(m.receipt.text);
+  const nav=['Balans','To‘lovlar','Hisobot','Yordam','Qarz to‘ladim','Guruhga yuborish','Xarajat qo‘shish','Shaxsiy'].includes(t)||/^\/(balans|tolovlar|hisobot|yordam|qarz|tarix|sozlama|xarajat|start|guruh)(\s|$)/.test(t);
+  if(!start&&nav&&(m.waitPersonal||m.pick||m.draft)){
+    delete m.waitPersonal;delete m.pick;delete m.draft;await save(D,h);
+  }
+  if(t==='/sozlama')return menu(h.title+' · '+h.db.profiles[i].name+'\n'+(i?'Sherik':'Admin')+' · Telegram ulangan.\nPIN, rasm va profilni Ulush → Sozlamalar orqali boshqaring.\n/bekor — kiritishni to‘xtatish\n/uzish — Telegramni uzish'+(i===0?' (uy guruhi ham uziladi)':''));
+  if(t==='/tarix'){
+    const mine=await rows(D,'SELECT body FROM personal WHERE household_id=? AND uid=? ORDER BY rowid DESC LIMIT 5',h.id,m.uid);
+    const list=a=>a.map(e=>e.day+' · '+e.title+' · '+cash(e.amount)).join('\n')||'Xarid yo‘q';
+    return menu('🏠 Joriy davr · oxirgi 5 xarid\n'+list(h.db.expenses.slice(0,5))+'\n\n🔒 Shaxsiy · oxirgi 5 xarid\n'+list(mine.map(x=>parse(x.body))));
+  }
+  if(t==='Xarajat qo‘shish')return menu('🏠 Mahsulotni tanlang yoki yozing. Masalan, Non 12k, Sut 15 ming.\nShaxsiy xarid uchun avval «Shaxsiy»ni bosing.',[...pairs(h.db.products.slice(0,20).map(x=>'🧺 '+x)),['🔒 Shaxsiy','❌ Bekor qilish']]);
+  if(t.startsWith('🧺 ')||t.startsWith('🔐 ')){
+    const own=t.startsWith('🔐 '),name=t.slice(3);
+    if(!(own?['Taksi','Ovqat','Kiyim','Aloqa']:h.db.products).includes(name)||/[,|\n]/.test(name))return menu('Nomni summa bilan yozing.');
+    delete m.draft;delete m.waitPersonal;
+    m.pick={own,name,until:Date.now()+300000,from};await save(D,h);
+    return menu((own?'🔒 Shaxsiy':'🏠 Umumiy')+' · '+name+'\nSummani yozing yoki tanlang.',[['12 000','25 000'],['45 000','60 000'],['❌ Bekor qilish']]);
+  }
+  if(!start&&m.pick&&!t.startsWith('/')){
+    const p=m.pick;delete m.pick;
+    if(p.from!==from||p.until<Date.now()){await save(D,h);return menu('Vaqt tugadi. Mahsulotni qayta tanlang.')}
+    if(!/^\d[\d\s.,]*(?:k|ming|mln)?$/i.test(t)){await save(D,h);return menu('Tanlov bekor qilindi. Xaridni nomi va summasi bilan yozing.')}
+    t=(p.own?'shaxsiy ':'')+p.name+' '+t;
+  }
+  const keyboard=d=>[['✅ Saqlash · '+d.token.slice(0,8)],...pairs(h.db.profiles.flatMap((p,k)=>p.removed?[]:[(d.entry.people.includes(k)?'☑':'☐')+' '+(k+1)+' · '+p.name])),['✏️ Qayta yozish','❌ Bekor qilish']];
+  if(t==='✏️ Qayta yozish'){delete m.draft;await save(D,h);return menu('Nom va summani qayta yozing. Masalan, Tuxum 25 ming.')}
+  const toggle=/^([☐☑]) (\d+) · (.+)$/.exec(t);
+  if(toggle){
+    const d=m.draft,k=Number(toggle[2])-1;
+    if(!d||d.expires<Date.now()||d.tg!==from||d.roster!==json(h.db.profiles.map((p,k)=>p.removed?null:[h.ms[k].uid,p.name]))||h.db.profiles[k]?.name!==toggle[3]||h.db.profiles[k].removed)return menu('Ro‘yxat eskirgan. Xaridni qayta yozing.');
+    const e=d.entry,set=new Set(e.people);
+    toggle[1]==='☑'?set.delete(k):set.add(k);
+    if(set.size<2)return menu('Kamida ikki kishi kerak. Avval boshqa sherikni qo‘shing.',keyboard(d));
+    e.people=[...set].sort((a,b)=>a-b);const parts=split(e);
+    d.token=id().slice(0,16);
+    d.summary=[h.title+' · '+e.title+' · '+cash(e.amount),'To‘lovchi · '+h.db.profiles[i].name,...e.people.map(n=>h.db.profiles[n].name+' · '+cash(parts[n]))].join('\n');
+    d.prompt=(d.prompt.startsWith('⚠️')?'⚠️ Yaqinda shunday xarid yozilgan.\n':'')+d.summary+'\nHali saqlanmadi. /umumiy_'+d.token+' yoki /bekor';
+    await save(D,h);return menu(d.prompt,keyboard(d));
+  }
+  msg.text=t;
   if(t==='/uzish' && !start){
     if(i===0)h.group=null;
-    for(const k of ['tg','groupCode','code','waitPersonal','draft'])delete m[k];
+    for(const k of ['pick','saved','receipt','tg','groupCode','code','waitPersonal','draft'])delete m[k];
     await save(D,h);
     return {...reply(i===0?'Profil va uy guruhi uzildi.':'Profil uzildi.'),linked:false};
   }
-  if(t==='/bekor'){
+  if(t==='/bekor'){delete m.pick;
     delete m.draft;delete m.waitPersonal;await save(D,h);
-    return reply('Kiritish bekor qilindi.');
+    return menu('Kiritish bekor qilindi.');
   }
   if(m.privateSeen?.some(x=>x[0]===u.update_id))return reply('Bu shaxsiy xarajat avval saqlangan.');
   const personal=/^\/?shaxsiy(?:@ulushhisobbot)?(?:\s|$)/iu;
@@ -643,12 +697,13 @@ async function incoming(env, u, groupAdmin) {
     delete m.waitPersonal;await save(D,h);
     if(t==='/bekor')return reply('Shaxsiy kiritish bekor qilindi.');
   }
+  if(m.waitPersonal && !(m.until>Date.now())&&!explicit&&!t.startsWith("/")){delete m.waitPersonal;await save(D,h);return menu("Shaxsiy rejim tugadi. Shaxsiy xaridni shaxsiy deb boshlang.")}
   const pending=m.waitPersonal===from && !t.startsWith('/') && !['Balans','To‘lovlar','Hisobot','Yordam','Qarz to‘ladim','Guruhga yuborish'].includes(t);
   if (explicit || pending) {
     const line = explicit?t.replace(personal,'').trim():t;
     if (!line) {
-      delete m.draft; m.waitPersonal=from;await save(D,h);
-      return reply('🔒 Keyingi xarajat faqat shaxsiy hisobga yoziladi. Masalan, taksi 25000. Bekor qilish uchun /bekor');
+      delete m.draft; m.waitPersonal=from;m.until=Date.now()+300000;await save(D,h);
+      return menu('🔒 5 daqiqa ichida keyingi xarid shaxsiy hisobga yoziladi. Masalan, taksi 25000. Boshqa bo‘limga o‘tsangiz rejim tugaydi.',[['🔐 Taksi','🔐 Ovqat'],['🔐 Kiyim','🔐 Aloqa'],['❌ Bekor qilish']]);
     }
     if (line.includes('|')) return reply('Shaxsiy xarajatga sherik qo‘shilmaydi.');
     if (!Number.isSafeInteger(msg.date) || Math.abs(Date.now() - 1000 * msg.date) > 86400000)
@@ -665,7 +720,7 @@ async function incoming(env, u, groupAdmin) {
     delete m.waitPersonal;delete m.draft;
     m.privateSeen=[...(m.privateSeen||[]).filter(x=>x[1]>Date.now()-86400000),[u.update_id,Date.now()]];
     await save(D,h,{personal:{uid:m.uid,e}});
-    return reply(
+    return menu(
       '🔒 Shaxsiy hisob · ' + e.title + ' · ' + cash(e.amount) + '\nUmumiy balansga qo‘shilmadi.',
     );
   }
@@ -691,13 +746,14 @@ async function incoming(env, u, groupAdmin) {
       if(!draft || draft.token!==confirmation[1] || draft.expires<Date.now() ||
         draft.tg!==from || draft.start!==h.db.start || draft.roster!==roster)
         return reply('Tasdiq eskirgan yoki ro‘yxat o‘zgargan. Xaridni qayta yuboring.');
+      m.saved=[...(m.saved||[]).slice(-39),{update:u.update_id,source:draft.update,token:draft.token}];
       m.lastApproved=draft.update;
       h.db.expenses.unshift(draft.entry);
       delete m.draft;
       await save(D,h);
-      return reply('✅ Umumiy hisobga saqlandi.\n'+draft.summary);
+      return menu('✅ Umumiy hisobga saqlandi.\n'+draft.summary);
     }
-    if(m.draft?.update===u.update_id)return reply(m.draft.prompt);
+    if(m.draft?.update===u.update_id)return menu(m.draft.prompt,keyboard(m.draft));
     if(m.lastApproved===u.update_id)return reply('Bu xarid avval tasdiqlangan.');
     let entry;try{entry=parseExpense(t,h.db,i)}catch(err){return reply(err.message)}
     if(entry.people.length<2)return reply('Umumiy xarid uchun ikki sherik kerak. Shaxsiy xaridni «shaxsiy» bilan boshlang.');
@@ -706,11 +762,12 @@ async function incoming(env, u, groupAdmin) {
       ...entry.items.map(x=>x.name+' · '+cash(x.amount)),
       'To‘lovchi · '+h.db.profiles[i].name,
       ...entry.people.map(n=>h.db.profiles[n].name+' · '+cash(parts[n]))].join('\n');
-    const prompt=summary+'\n\nHali saqlanmadi. Umumiy hisobga yozish uchun bosing\n/umumiy_'+token+
+    const duplicate=h.db.expenses.some(e=>e.payer===i&&e.title===entry.title&&e.amount===entry.amount&&Date.now()-e.time<300000);
+    const prompt=(duplicate?'⚠️ Oxirgi 5 daqiqada shunday xarid yozilgan. Tekshirib oling.\n':'')+summary+'\n\nHali saqlanmadi. Umumiy hisobga yozish uchun bosing\n/umumiy_'+token+
       '\nBekor qilish /bekor\nFaqat o‘zingiz uchun «shaxsiy» deb boshlab qayta yuboring.';
     m.draft={entry,token,tg:from,summary,prompt,roster,start:h.db.start,update:u.update_id,expires:Date.now()+600000};
     await save(D,h);
-    return reply(prompt);
+    return menu(prompt,keyboard(m.draft));
   }
   const r = await processBot(
     { update: u },
