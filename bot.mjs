@@ -82,7 +82,7 @@ export function parseExpense(text, db, me) {
     author: me,
     amount,
     people,
-    items: lines.length > 1 ? lines : [],
+    items: lines.length > 1 || db.products?.some(x=>clean(x)===clean(lines[0].name)) ? lines : [],
     title: lines
       .map((x) => x.name)
       .join(', ')
@@ -128,7 +128,8 @@ export function report(w, mode = '/hisobot') {
 const help = [
   'Ulush · Buyruqlar',
   '/shaxsiy — faqat o‘zim uchun, masalan shaxsiy taksi 25000',
-  '/xarajat — xarid qo‘shish',
+  '/xarajat Non 12000 — umumiyga darhol yozish',
+  'Oddiy xabarni umumiyga yozishdan oldin tasdiqlang. /bekor — bekor qilish.',
   '/qarz — to‘lovni belgilash yoki bekor qilish',
   '/balans — sheriklar balansi',
   '/tolovlar — ochiq va yopilgan to‘lovlar',
@@ -271,7 +272,7 @@ export async function processBot(body,env,commit,replica=null){
       'Non 12000',
       'Non 12000, Tuxum 24000',
       'Non 12000 | 3 kishi',
-      'To‘lovchi sizsiz. Ishtirokchilar yozilmasa, barcha faol sheriklar tanlanadi. Xabar yuborilishi bilan xarajat saqlanadi.',
+      'To‘lovchi sizsiz. Ishtirokchilar yozilmasa, barcha faol sheriklar tanlanadi. Umumiyga yozish uchun tasdiqni bosing. /xarajat Non 12000 darhol saqlanadi.',
       'Qarz qaytargan bo‘lsangiz, /qarz ni bosing.'
     ].join('\n'));
     const action = /^\/(tolandi|bekor)_([a-f0-9]{16})$/.exec(cmd);

@@ -52,14 +52,14 @@ const period = (a, b) =>
     ? date(a, true)
     : date(a, new Date(a).getFullYear() !== new Date(b).getFullYear()) + ' – ' + date(b, true);
 function download(data) {
-  const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([typeof data==='string'?data:JSON.stringify(data,null,2)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'Ulush-' + new Date().toISOString().slice(0, 10) + '.json';
+  a.download = 'Ulush-' + (data?.personal?'shaxsiy-':'umumiy-') + today() + '-' + Date.now() + '.json';
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 15000);
+  setTimeout(() => URL.revokeObjectURL(url), 15000)?.unref?.();
 }
 function Face({ id, p, size }) {
   return p.photo ? (
@@ -351,7 +351,7 @@ function ExpenseForm({ db, user, expense, save, personal=false }) {
     if (list && (!products.length || products.some((x) => !x.name || !isAmount(x.amount))))
       return err('Har bir mahsulotning nomi va narxini kiriting.');
     if (!isAmount(total)) return err('Musbat summani kiriting (ko‘pi bilan 15 ta raqam).');
-    if (!people.length) return err('Kamida bitta sherikni belgilang.');
+    if (!personal && people.length<2) return err('Umumiy xarajatga kamida ikki sherik kerak. Yakka xarid uchun Shaxsiy bo‘limini oching.');
     save({
       id: requestId,
       day,
@@ -365,7 +365,8 @@ function ExpenseForm({ db, user, expense, save, personal=false }) {
               .join(', ')
               .slice(0, 100)
           : 'Xarajat'),
-      items: products,
+      items: !list && db.products.some(x=>x.trim().toLowerCase()===title.trim().toLowerCase())
+        ? [{name:title.trim(),amount:total}] : products,
       amount: total,
       payer,
       people,
@@ -816,7 +817,7 @@ function Dashboard({ pay, busy, week, archived, open, back, user, network, legac
       )}
       <div className="pageheading between">
         <div>
-          <h1>{archived ? 'Hafta hisoboti' : 'Joriy hafta'}</h1>
+          <h1>{archived ? 'Hafta hisoboti' : 'Joriy hisob davri'}</h1>
           <p className="muted flex items-center gap-2 mt-2">
             <CalendarDays size={17} />
             {period(start, end || now)}
@@ -833,9 +834,10 @@ function Dashboard({ pay, busy, week, archived, open, back, user, network, legac
         )}
       </div>
       {legacy}
+      {!archived && <p className="muted mb-3">Oxirgi yopilishdan beri kiritilgan xaridlar. Kalendar haftasi uchun «Hisobot»ni oching.</p>}
       <div className="banner">
         <div>
-          <p>Haftalik jami xarajat</p>
+          <p>Davrdagi jami xarajat</p>
           <strong>{money(total)}</strong>
           <div className="flex flex-wrap gap-2">
             <span>{expenses.length} ta xarajat</span>
@@ -897,7 +899,7 @@ function Dashboard({ pay, busy, week, archived, open, back, user, network, legac
       {!archived && user === 0 && (
         <button
           className="btn secondary finish"
-          disabled={!expenses.length}
+          disabled={!expenses.length && !week.payments?.length}
           onClick={() => open({ type: 'finish' })}
         >
           <CalendarCheck2 />

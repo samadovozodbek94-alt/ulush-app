@@ -3,7 +3,7 @@ import {
   pinHash,
   fresh,
   today,
-  calculate,
+  calculate, split,
   changePayment,
   sameTransfer,
   closeWeek,
@@ -72,14 +72,16 @@ async function verify(D, m, pin) {
 async function load(D, k) {
   const r = await one(D, 'SELECT * FROM homes WHERE household_id=?', k);
   if (!r) return null;
+  const members=parse(r.members);
   return {
     id: k,
     title: r.title,
     invite: r.invite,
-    group: r.group_id,
+    group: members[0].tg ? r.group_id : null,
     rev: r.rev,
     db: parse(r.state),
-    ms: parse(r.members),
+    previous: r.state, tag:r.tag,
+    ms: members,
   };
 }
 async function find(D, kind, value) {
@@ -122,6 +124,21 @@ function cleanExpense(e) {
 }
 async function save(D, h, { weeks = [], replace = false, jobs = [], personal } = {}) {
   checkDB(h.db);
+  // Removed members must stay settled. Older inconsistent balances may only improve.
+  if(h.previous && h.db.profiles.some(p=>p.removed)){
+    const prev=parse(h.previous);
+    const before=calculate(prev.expenses,prev.profiles.length,prev.payments).rows;
+    const after=calculate(h.db.expenses,h.db.profiles.length,h.db.payments).rows;
+    h.db.profiles.forEach((p,i)=>{
+      if(p.removed && after[i].net && after[i].net!==before[i]?.net)
+        fail('Bu amal uydan chiqqan sherik balansini o‘zgartiradi. Avval hisobni tekshiring.',400);
+    });
+  }
+  if(replace || weeks.length){
+    h.ms[0].historyTag=id();
+    for(const m of h.ms)delete m.draft;
+  }
+  if(personal)h.ms.find(m=>m.uid===personal.uid).personalTag=id();
   const token = id(),
     body = json(h.db),
     members = json(h.ms);
@@ -154,20 +171,43 @@ async function save(D, h, { weeks = [], replace = false, jobs = [], personal } =
   ];
   const guard = ' EXISTS(SELECT 1 FROM homes WHERE household_id=? AND tag=?)';
   const add = (q, ...vals) => a.push(SQL(D, q + guard, ...vals, h.id, token));
-  if(personal) add('INSERT INTO personal SELECT ?,?,?,?,? WHERE',h.id,personal.uid,personal.e.id,json(personal.e),personal.e.stamp);
+  if(personal){
+    const {uid,e,op,entries}=personal;
+    if(op==='merge'){
+      for(let i=0;i<entries.length;i+=50)
+        add(`INSERT OR IGNORE INTO personal
+          SELECT ?,?,json_extract(value,'$.id'),value,json_extract(value,'$.stamp') FROM json_each(?) WHERE`,
+          h.id,uid,json(entries.slice(i,i+50)));
+    } else {
+      if(op==='edit'||op==='delete')
+        add('DELETE FROM personal WHERE household_id=? AND uid=? AND expense_id=? AND',h.id,uid,e.id);
+      if(op!=='delete')add('INSERT INTO personal SELECT ?,?,?,?,? WHERE',h.id,uid,e.id,json(e),e.stamp);
+    }
+  }
   add('DELETE FROM routes WHERE household_id=? AND', h.id);
   const indexes = [];
   h.ms.forEach((m, i) => {
     if (!m.removed)
-      for (const k of ['login', 'tg', 'code', 'groupCode']) if (m[k]) indexes.push([k, m[k], i]);
+      for (const k of ['login', 'tg', 'code', 'groupCode', 'recovery']) if (m[k]) indexes.push([k, m[k], i]);
   });
   add(
     "INSERT INTO routes SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),?,json_extract(value,'$[2]') FROM json_each(?) WHERE",
     h.id,
     json(indexes),
   );
+  if(h.rev){
+    const valid=h.ms.filter(m=>!m.removed&&m.tg).map(m=>m.tg);
+    if(h.group)valid.push(h.group);
+    add("UPDATE deliveries SET message='',lease='cancelled',next_try=?,until_ms=? WHERE household_id=? AND message<>'' AND recipient NOT IN (SELECT value FROM json_each(?)) AND",
+      9000000000000000,Date.now()+30*86400000,h.id,json(valid));
+  }
   if (replace) add('DELETE FROM weeks WHERE household_id=? AND', h.id);
-  for (const w of weeks) add('INSERT INTO weeks SELECT ?,?,? WHERE', h.id, w.end, json(archiveBody(w)));
+  for(let index=0;index<weeks.length;index+=20){
+    const batch=weeks.slice(index,index+20).map(archiveBody);
+    if(json(batch).length>700000){
+      for(const w of batch)add('INSERT INTO weeks SELECT ?,?,? WHERE',h.id,w.end,json(w));
+    }else add("INSERT INTO weeks SELECT ?,json_extract(value,'$.end'),value FROM json_each(?) WHERE",h.id,json(batch));
+  }
   for (const j of jobs)
     add(
       'INSERT INTO deliveries SELECT ?,?,?,?,0,NULL,? WHERE',
@@ -180,15 +220,33 @@ async function save(D, h, { weeks = [], replace = false, jobs = [], personal } =
   const r = await D.batch(a);
   if (!r[0].meta.changes) stale();
   h.rev++;
+  h.previous=body; h.tag=token;
 }
 const archive = async (D, h) =>
   (await rows(D, 'SELECT body FROM weeks WHERE household_id=? ORDER BY closed DESC', h.id)).map((x) =>
     parse(x.body),
   );
+// Completed entries retain only delivery metadata for 30 days.
+async function deliveryLog(D,h){
+  const list=await rows(D,`SELECT recipient,lease,next_try,until_ms FROM deliveries
+    WHERE household_id=? ORDER BY rowid DESC LIMIT 24`,h.id);
+  return deliveryRows(list,h);
+}
+function deliveryRows(list,h,indexOnly=false){
+  return list.map(x=>{
+    const k=h.ms.findIndex(m=>m.tg===x.recipient);
+    const done=['sent','expired','cancelled'].includes(x.lease);
+    return {
+      target:String(x.recipient).startsWith('-')?'Uy guruhi':(indexOnly&&k>=0?k:h.db.profiles[k]?.name||'Uzilgan profil'),
+      status:done?x.lease:x.until_ms<=Date.now()?'expired':x.lease==='retry'?'retry':'queued',
+      time: x.until_ms-(done?30:1)*86400000
+    };
+  });
+}
 async function response(env, h, i, extra = {}) {
   const D = env.DB,
     m = h.ms[i];
-  const mine = (
+  const mine = m.personalTag && m.personalTag===env.cachedMine ? undefined : (
     await rows(
       D,
       'SELECT body FROM personal WHERE household_id=? AND uid=? ORDER BY rowid DESC',
@@ -199,10 +257,14 @@ async function response(env, h, i, extra = {}) {
   const db = {
     ...h.db,
     profiles: h.db.profiles.map((p, k) => ({ ...p, uid: h.ms[k].uid, pin: i === k && !!m.hash })),
-    archive: await archive(D, h),
+    archive:env.cachedHistory && env.cachedHistory === (h.ms[0].historyTag || 'legacy') ? undefined : await archive(D,h),
   };
   return {
     house: h.id,
+    historyTag:h.ms[0].historyTag || 'legacy',
+    personalTag:m.personalTag,
+    recoveryReady:!!m.recovery,
+    watch:await secret(env,json([h.tag,m.login,await session(env,h,m)])),
     title: h.title,
     me: i,
     rev: h.rev,
@@ -215,10 +277,11 @@ async function response(env, h, i, extra = {}) {
           invite: h.invite,
           group: !!h.group,
           linkedCount: h.ms.filter((x) => x.tg && !x.removed).length,
+          deliveryLog: await deliveryLog(D,h),
           pending: (
             await one(
               D,
-              'SELECT count(*) n FROM deliveries WHERE household_id=? AND until_ms>?',
+              'SELECT count(*) n FROM deliveries WHERE household_id=? AND length(message)>0 AND until_ms>?',
               h.id,
               Date.now(),
             )
@@ -256,37 +319,6 @@ function makeExpense(raw, db, i, personal, prev) {
   checkDB({ ...db, expenses: [e], payments: [] });
   return e;
 }
-async function mine(D, h, i, e, op, stamp) {
-  const uid = h.ms[i].uid;
-  const g = ' AND EXISTS(SELECT 1 FROM homes WHERE household_id=? AND rev=?)';
-  const q =
-    op === 'add'
-      ? SQL(
-          D,
-          'INSERT OR IGNORE INTO personal SELECT ?,?,?,?,? WHERE 1' + g,
-          h.id,
-          uid,
-          e.id,
-          json(e),
-          e.stamp,
-          h.id,
-          h.rev,
-        )
-      : SQL(
-          D,
-          (op === 'delete' ? 'DELETE FROM personal' : 'UPDATE personal SET body=?,stamp=?') +
-            ' WHERE household_id=? AND uid=? AND expense_id=? AND stamp=?' +
-            g,
-          ...(op === 'delete' ? [] : [json(e), e.stamp]),
-          h.id,
-          uid,
-          e.id,
-          stamp,
-          h.id,
-          h.rev,
-        );
-  return (await q.run()).meta.changes > 0;
-}
 function summary(h, w) {
   const a = stats(w.expenses);
   return [
@@ -302,7 +334,7 @@ function summary(h, w) {
     ...a.goods.slice(0, 5).map(([n, v]) => n + ' · ' + cash(v)),
   ].join('\n');
 }
-export async function api14(req, env, ctx) {
+export async function api14(req, env, ctx, input) {
   const D = env.DB;
   if (
     req.method !== 'POST' ||
@@ -311,10 +343,24 @@ export async function api14(req, env, ctx) {
   )
     fail();
   if (req.headers.get('origin') && new URL(req.url).origin !== req.headers.get('origin')) fail();
-  const a = await req.json(),
+  const a = input ?? await req.json(),
     op = a.op;
-  if (['create', 'join', 'login', 'legacy'].includes(op))
+  if (['create', 'join', 'login', 'legacy','recover'].includes(op))
     await throttle(D, 'access:' + (await digest(req.headers.get('cf-connecting-ip') || 'local')), 60);
+  if(op==='recover'){
+    const code=String(a.recovery||'').trim();
+    need(/^U16-[a-f0-9]{64}$/.test(code),'Tiklash kodini tekshiring.');
+    const [house,index,member]=await find(D,'recovery',await digest(code));
+    if(!house)fail('Tiklash kodi xato yoki ishlatilgan.',401);
+    await verify(D,member,a.pin);
+    delete member.recovery;
+    delete member.code;
+    delete member.groupCode;
+    member.salt=id();
+    member.login=await digest(await keyFor(env,member));
+    await save(D,house);
+    return access(env,house,index);
+  }
   if (op === 'create' || op === 'join') {
     const isNew = op === 'create';
     if (isNew)
@@ -342,20 +388,38 @@ export async function api14(req, env, ctx) {
       'Uy kodi eskirgan yoki xato.',
     );
     const i = h.ms.length;
-    const m = { uid: id(), salt: id(), hash: await makePin(a.pin) };
+    const m = { uid: id(), salt: id(), hash: await makePin(a.pin), personalTag:id() };
     m.login = await digest(await keyFor(env, m));
     h.ms.push(m);
     h.db.profiles.push({ name: validName(a.name), color: i % 8 });
     await save(D, h);
     return access(env, h, i);
   }
-  const [h, i, m] = await find(D, 'login', await digest(String(req.headers.get('x-profile') || '')));
+  const login=await digest(String(req.headers.get('x-profile')||''));
+  // A matching version is only a hint. Authorize before returning any actual data.
+  if(op==='read' && a.poll && a.watch){
+    const ref=await one(D,`SELECT h.rev,h.tag,h.household_id,r.member_no FROM routes r JOIN homes h ON h.household_id=r.household_id
+      WHERE r.kind='login' AND r.value=?`,login);
+    if(ref && ref.rev===a.rev && await secret(env,json([ref.tag,login,req.headers.get('x-session')]))===a.watch)
+    {
+      if(a.pending && ref.member_no===0){
+        const list=await one(D,"SELECT members FROM homes WHERE household_id=?",ref.household_id);
+        const h={id:ref.household_id,ms:parse(list.members),db:{profiles:[]}};
+        const changes=await rows(D,`SELECT recipient,lease,until_ms FROM deliveries WHERE household_id=? ORDER BY rowid DESC LIMIT 24`,ref.household_id);
+        const pending=await one(D,"SELECT count(*) n FROM deliveries WHERE household_id=? AND message<>'' AND until_ms>?",h.id,Date.now());
+        return {unchanged:true,pending:pending.n,deliveryLog:deliveryRows(changes,h,true)};
+      }
+      return {unchanged:true};
+    }
+  }
+  const [h, i, m] = await find(D, 'login', login);
   if (!h) fail('Shaxsiy kalit topilmadi. Qayta kiring.', 401);
   if (op === 'login') {
     await verify(D, m, a.pin);
     return response(env,h,i,{key:req.headers.get('x-profile'),session:await session(env,h,m)});
   }
   if (req.headers.get('x-session') !== (await session(env, h, m))) fail('Profilga qayta kiring.', 401);
+  env={...env,cachedHistory:a.historyTag,cachedMine:a.personalTag};
   const db = h.db,
     admin = i === 0;
   if (op === 'read') {
@@ -382,7 +446,8 @@ export async function api14(req, env, ctx) {
     ].includes(op)
   )
     fail();
-  if (a.rev !== h.rev) stale();
+  if(op==='add' && a.start!==undefined && a.start!==db.start)stale();
+  if(a.rev!==h.rev && !(op==='add' && a.start===db.start && a.roster===json(h.db.profiles.map((p,k)=>p.removed?null:[h.ms[k].uid,p.name])))) stale();
   const extra = {},
     opts = {};
   if (['add', 'edit', 'delete'].includes(op)) {
@@ -404,11 +469,27 @@ export async function api14(req, env, ctx) {
     if (prev && !admin && prev.author !== i) fail();
     const item = op === 'delete' ? prev : makeExpense(a.entry, db, i, priv, prev);
     if (priv) {
-      if (!(await mine(D, h, i, item, op, prev?.stamp))) stale();
-      return response(env, h, i);
+      await save(D,h,{personal:{uid:m.uid,e:item,op}});
+      return response(env,h,i);
     }
     if (op === 'add') db.expenses.unshift(item);
     else db.expenses.splice(db.expenses.indexOf(prev), 1, ...(op === 'delete' ? [] : [item]));
+  } else if(op==='recoveryCode'){
+    await verify(D,m,a.pin);
+    const code='U16-'+id()+id();
+    m.recovery=await digest(code);
+    extra.recoveryCode=code;
+  } else if(op==='importPrivate'){
+    const f=a.file;
+    need(a.confirm===true && f?.house===h.id && f.uid===m.uid && Array.isArray(f.personal),'O‘z profilingizga tegishli shaxsiy JSON faylni tanlang.');
+    const ids=new Set();
+    const entries=f.personal.map(x=>{
+      need(x && !ids.has(x.id) && x.author===i && x.payer===i && x.people?.length===1 && x.people[0]===i && Array.isArray(x.items) && x.items.every(t=>t&&typeof t==='object'),'Shaxsiy yozuv mos emas.');
+      ids.add(x.id);
+      return cleanExpense({...x,stamp:id()});
+    });
+    checkDB({...db,expenses:entries,payments:[]});
+    opts.personal={op:'merge',entries,uid:m.uid};
   } else if (op === 'movePrivate') {
     const e=db.expenses.find(x=>x.id===a.id);
     if(!e||e.author!==i||e.payer!==i||e.stamp!==a.stamp)fail();
@@ -417,7 +498,7 @@ export async function api14(req, env, ctx) {
   } else if (op === 'profile') {
     await verify(D, m, a.old);
     Object.assign(db.profiles[i], { name: validName(a.name), color: a.color, photo: a.photo || null });
-    if (a.pin !== undefined) m.hash = await makePin(a.pin);
+    if (a.pin !== undefined) {m.hash = await makePin(a.pin); delete m.recovery;}
     extra.session = await session(env, h, m);
   } else if (op === 'title') h.title = validName(a.title, 48);
   else if (op === 'invite') h.invite = invite();
@@ -430,7 +511,7 @@ export async function api14(req, env, ctx) {
     );
     db.profiles[a.id].removed = true;
     h.ms[a.id] = { uid: h.ms[a.id].uid, removed: true };
-    h.invite = invite();
+    if(h.invite)h.invite = invite();
   } else if (op === 'products') {
     need(Array.isArray(a.products) && a.products.every((x) => textOk(x, 72)));
     db.products = a.products;
@@ -447,7 +528,8 @@ export async function api14(req, env, ctx) {
       m.expires = Date.now() + 600000;
     }
   } else if (op === 'unlink') {
-    delete m.tg;
+    if(admin)h.group=null;
+    delete m.draft; delete m.waitPersonal; delete m.tg;
     delete m.code;
     delete m.groupCode;
   } else if (op === 'ungroup') {
@@ -461,7 +543,7 @@ export async function api14(req, env, ctx) {
     if (![0, t.from, t.to].includes(i)) fail();
     changePayment(db, t, i);
   } else if (op === 'finish') {
-    need(a.confirm === true && db.expenses.length && db.start === a.start, 'Haftani qayta tekshiring.');
+    need(a.confirm === true && (db.expenses.length || db.payments?.length) && db.start === a.start, 'Haftani qayta tekshiring.');
     const closed = closeWeek(db);
     const w = closed.archive[0];
     opts.weeks = [w];
@@ -475,10 +557,13 @@ export async function api14(req, env, ctx) {
     need(
       a.confirm &&
         file?.house === h.id &&
-        file.db?.profiles?.length === h.ms.length &&
-        file.db.profiles.every((p, n) => p.uid === h.ms[n].uid),
+        Array.isArray(file.db?.profiles) && file.db.profiles.length>0 &&
+        file.db.profiles[0].uid===h.ms[0].uid && Array.isArray(file.db.archive) &&
+        new Set(file.db.profiles.map(p=>p.uid)).size===file.db.profiles.length &&
+        file.db.profiles.every(p=>h.ms.some(m=>m.uid===p.uid)),
       'Shu uyga tegishli zaxira nusxasini tanlang.',
     );
+    try {
     const d = file.db;
     const clean = (w) => ({
       start: w.start,
@@ -488,12 +573,20 @@ export async function api14(req, env, ctx) {
       payments: w.payments || [],
     });
     const archive = d.archive.map(clean);
-    const freshDB = { ...clean(d), profiles: db.profiles, products: d.products, version: 2, archive };
+    const map=d.profiles.map(p=>h.ms.findIndex(m=>m.uid===p.uid));
+    const remap=n=>{need(Number.isInteger(n)&&map[n]!==undefined,'Sherik topilmadi.');return map[n]};
+    const current=clean(d);
+    delete current.end;
+    need(current.start<=Date.now() && archive.every(w=>w.end<=current.start) && new Set(archive.map(w=>w.end)).size===archive.length,'Arxiv sanalarini tekshiring.');
+    current.expenses=current.expenses.map(e=>({...e,author:remap(e.author),payer:remap(e.payer),people:e.people.map(remap)}));
+    current.payments=current.payments.map(p=>({...p,from:remap(p.from),to:remap(p.to),by:remap(p.by)}));
+    const freshDB = { ...current, profiles: db.profiles, products: d.products, version: 2, archive };
     checkDB(freshDB);
     for (const w of archive) reconcile(w, true);
     h.db = { ...freshDB, archive: [] };
     opts.weeks = archive;
     opts.replace = true;
+    } catch(e){if(e.status)throw e;fail('Nusxa tarkibi noto‘g‘ri. Hisob o‘zgarmadi.',400)}
   } else fail('Buyruq topilmadi.', 400);
   await save(D, h, opts);
   if (opts.jobs?.length) ctx.waitUntil(kick(env).catch(() => {}));
@@ -533,6 +626,16 @@ async function incoming(env, u, groupAdmin) {
     return reply('Profil ulangan. Boshqa profil uchun avval /uzish buyrug‘ini yuboring.');
   const [h, i, m] = start ? await find(D, 'code', await digest(start[1])) : linked;
   if (!h) return reply('Ulush → Sozlamalar → Telegram bo‘limidan bir martalik kod oling.');
+  if(t==='/uzish' && !start){
+    if(i===0)h.group=null;
+    for(const k of ['tg','groupCode','code','waitPersonal','draft'])delete m[k];
+    await save(D,h);
+    return {...reply(i===0?'Profil va uy guruhi uzildi.':'Profil uzildi.'),linked:false};
+  }
+  if(t==='/bekor'){
+    delete m.draft;delete m.waitPersonal;await save(D,h);
+    return reply('Kiritish bekor qilindi.');
+  }
   if(m.privateSeen?.some(x=>x[0]===u.update_id))return reply('Bu shaxsiy xarajat avval saqlangan.');
   const personal=/^\/?shaxsiy(?:@ulushhisobbot)?(?:\s|$)/iu;
   const explicit=personal.test(t);
@@ -544,7 +647,7 @@ async function incoming(env, u, groupAdmin) {
   if (explicit || pending) {
     const line = explicit?t.replace(personal,'').trim():t;
     if (!line) {
-      m.waitPersonal=from;await save(D,h);
+      delete m.draft; m.waitPersonal=from;await save(D,h);
       return reply('🔒 Keyingi xarajat faqat shaxsiy hisobga yoziladi. Masalan, taksi 25000. Bekor qilish uchun /bekor');
     }
     if (line.includes('|')) return reply('Shaxsiy xarajatga sherik qo‘shilmaydi.');
@@ -559,7 +662,7 @@ async function incoming(env, u, groupAdmin) {
     e.id = 'tg-' + u.update_id;
     e.payer = i;
     e.people = [i];
-    delete m.waitPersonal;
+    delete m.waitPersonal;delete m.draft;
     m.privateSeen=[...(m.privateSeen||[]).filter(x=>x[1]>Date.now()-86400000),[u.update_id,Date.now()]];
     await save(D,h,{personal:{uid:m.uid,e}});
     return reply(
@@ -575,6 +678,39 @@ async function incoming(env, u, groupAdmin) {
       await save(D, h, { jobs: [{ to: h.group, text: h.title + '\n' + report(h.db) }] });
     }
     return reply('Hisobot navbatga qo‘shildi.');
+  }
+  // Never post unqualified free text directly to a shared household.
+  if(m.draft && m.draft.expires<Date.now())delete m.draft;
+  const confirmation=/^\/umumiy_([a-f0-9]{16})$/.exec(t);
+  const button=['Balans','To‘lovlar','Hisobot','Yordam','Qarz to‘ladim','Xarajat qo‘shish'].includes(t);
+  if(!start && !button && (!t.startsWith('/')||confirmation)){
+    if(!Number.isSafeInteger(msg.date)||Math.abs(Date.now()-1000*msg.date)>86400000)return reply('Xabar eskirgan.');
+    const roster=json(h.db.profiles.map((p,k)=>p.removed?null:[h.ms[k].uid,p.name]));
+    if(confirmation){
+      const draft=m.draft;
+      if(!draft || draft.token!==confirmation[1] || draft.expires<Date.now() ||
+        draft.tg!==from || draft.start!==h.db.start || draft.roster!==roster)
+        return reply('Tasdiq eskirgan yoki ro‘yxat o‘zgargan. Xaridni qayta yuboring.');
+      m.lastApproved=draft.update;
+      h.db.expenses.unshift(draft.entry);
+      delete m.draft;
+      await save(D,h);
+      return reply('✅ Umumiy hisobga saqlandi.\n'+draft.summary);
+    }
+    if(m.draft?.update===u.update_id)return reply(m.draft.prompt);
+    if(m.lastApproved===u.update_id)return reply('Bu xarid avval tasdiqlangan.');
+    let entry;try{entry=parseExpense(t,h.db,i)}catch(err){return reply(err.message)}
+    if(entry.people.length<2)return reply('Umumiy xarid uchun ikki sherik kerak. Shaxsiy xaridni «shaxsiy» bilan boshlang.');
+    const token=id().slice(0,16), parts=split(entry);
+    const summary=[h.title+' · '+entry.title+' · '+cash(entry.amount),
+      ...entry.items.map(x=>x.name+' · '+cash(x.amount)),
+      'To‘lovchi · '+h.db.profiles[i].name,
+      ...entry.people.map(n=>h.db.profiles[n].name+' · '+cash(parts[n]))].join('\n');
+    const prompt=summary+'\n\nHali saqlanmadi. Umumiy hisobga yozish uchun bosing\n/umumiy_'+token+
+      '\nBekor qilish /bekor\nFaqat o‘zingiz uchun «shaxsiy» deb boshlab qayta yuboring.';
+    m.draft={entry,token,tg:from,summary,prompt,roster,start:h.db.start,update:u.update_id,expires:Date.now()+600000};
+    await save(D,h);
+    return reply(prompt);
   }
   const r = await processBot(
     { update: u },
@@ -593,11 +729,19 @@ async function incoming(env, u, groupAdmin) {
   return result;
 }
 export async function botAction(env,a){const D=env.DB;
-  if (a.op === 'message') return incoming(env, a.update, a.groupAdmin);
+  if (a.op === 'message'){
+    try{return await incoming(env, a.update, a.groupAdmin)}
+    catch(e){
+      if(e.status===400 && a.update?.message?.chat.type==='private')
+        return {id:String(a.update.message.chat.id),text:e.message};
+      throw e;
+    }
+  }
   if (a.op === 'claim') {
     const now = Date.now(),
       lease = id();
-    await SQL(D, 'DELETE FROM deliveries WHERE until_ms<=?', now).run();
+    await SQL(D, "DELETE FROM deliveries WHERE until_ms<=? AND message=''", now).run();
+    await SQL(D, "UPDATE deliveries SET lease='expired',message='',next_try=?,until_ms=? WHERE until_ms<=? AND message<>''",9000000000000000,now+30*86400000,now).run();
     const j = await one(
       D,
       'UPDATE deliveries SET lease=?,next_try=? WHERE id=(SELECT id FROM deliveries WHERE next_try<=? ORDER BY rowid LIMIT 1) RETURNING *',
@@ -608,14 +752,27 @@ export async function botAction(env,a){const D=env.DB;
     if (!j) return {};
     const h = await load(D, j.household_id);
     if (j.recipient !== h.group && !h.ms.some((m) => m.tg === j.recipient && !m.removed)) {
-      await SQL(D, 'DELETE FROM deliveries WHERE id=? AND lease=?', j.id, lease).run();
+      await finishDelivery(D,j.id,lease,'cancelled');
       return { skip: true };
     }
     return { job: { key: j.id, lease, id: j.recipient, text: j.message } };
   }
+  if(a.op==='retry'){
+    await SQL(D,"UPDATE deliveries SET lease='retry',next_try=? WHERE id=? AND lease=?",Date.now()+300000,a.key,a.lease).run();
+    return {ok:true};
+  }
+  if(a.op==='progress'){
+    await SQL(D,"UPDATE deliveries SET message=?,next_try=? WHERE id=? AND lease=?",a.remaining,Date.now()+90000,a.key,a.lease).run();
+    return {ok:true};
+  }
   if (a.op === 'ack') {
-    await SQL(D, 'DELETE FROM deliveries WHERE id=? AND lease=?', a.key, a.lease).run();
+    await finishDelivery(D,a.key,a.lease,'sent');
     return { ok: true };
   }
   fail();
+}
+
+async function finishDelivery(D,key,lease,status){
+  await SQL(D,"UPDATE deliveries SET message='',lease=?,next_try=?,until_ms=? WHERE id=? AND lease=?",
+    status,9000000000000000,Date.now()+30*86400000,key,lease).run();
 }

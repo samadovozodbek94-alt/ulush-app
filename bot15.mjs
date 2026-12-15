@@ -35,7 +35,7 @@ async function send(e, j) {
   ];
   if (j.group) keyboard.push(['Guruhga yuborish']);
   const chars = Array.from(j.text);
-  for (let i = 0; i < chars.length; i += 1900)
+  for (let i = 0; i < chars.length; i += 1900){
     await tg(e, 'sendMessage', {
       chat_id: j.id,
       text: chars.slice(i, i + 1900).join(''),
@@ -46,6 +46,9 @@ async function send(e, j) {
           : undefined,
       link_preview_options: { is_disabled: true },
     });
+    if(j.key && i+1900<chars.length)
+      await site(e,{op:'progress',key:j.key,lease:j.lease,remaining:chars.slice(i+1900).join('')});
+  }
 }
 async function drain(e) {
   for (let n = 0; n < 12; n++) {
@@ -56,6 +59,7 @@ async function drain(e) {
       await send(e, job);
       await site(e, { op: 'ack', key: job.key, lease: job.lease });
     } catch {
+      await site(e,{op:'retry',key:job.key,lease:job.lease});
       console.warn('Hisobot qayta yuboriladi.');
     }
   }
@@ -67,7 +71,7 @@ export default {
   async fetch(req, e, ctx) {
     const path = new URL(req.url).pathname;
     if (req.method === 'GET' && path === '/')
-      return new Response(e.MAIN?'Ulush 15 · Telegramda /start yuboring.':'MAIN ulanmagan');
+      return new Response(e.MAIN?'Ulush 16.0 · Telegramda /start yuboring.':'MAIN ulanmagan');
     if (
       req.method !== 'POST' ||
       !e.ULUSH_RELAY_KEY ||
@@ -100,7 +104,7 @@ export default {
       ctx.waitUntil(drain(e));
       return new Response('OK');
     } catch (err) {
-      console.error('Ulush 15', /^HTTP \d+$/.test(err.message) ? err.message : 'Ulanish xatosi');
+      console.error('Ulush 16.0', /^HTTP \d+$/.test(err.message) ? err.message : 'Ulanish xatosi');
       return new Response('Qayta urining', { status: 503 });
     }
   },

@@ -37,7 +37,7 @@ import {
 } from './app.jsx';
 import { InstallGuide, InstallCard } from './install.jsx';
 import { Brand, House } from './art.jsx';
-import { today, active } from './core.mjs';
+import { today, active, calculate } from './core.mjs';
 import { dates, stats } from './stats.mjs';
 
 function CopyBox({ text, label }) {
@@ -71,6 +71,7 @@ const modes = {
   create: 'Uy yaratish',
   join: 'Uyga qo‘shilish',
   login: 'Profilga kirish',
+  recover:'Kalitni tiklash',
 };
 const params = new URLSearchParams(location.hash.slice(1));
 const saved = () => {
@@ -153,10 +154,16 @@ function Welcome({ act, error, busy }) {
                 />
               </label>
             )}
+            {mode==='recover'&&<>
+              <label className="field">Bir martalik tiklash kodi
+                <input name="recovery" autoComplete="off" type="password" required placeholder="U16-…" />
+              </label>
+              <p className="muted">Oldindan saqlangan tiklash kodi kerak. Yangi kalit yaratiladi, avvalgi kalit va saytdagi eski ulanishlar bekor bo‘ladi. PIN o‘zgarmaydi.</p>
+            </>}
             <label className="field">
               PIN-kod{' '}
               <small>
-                {mode === 'login' ? '(o‘rnatilgan bo‘lsa)' : '(ixtiyoriy)'}
+                {['login','recover'].includes(mode) ? '(o‘rnatilgan bo‘lsa)' : '(ixtiyoriy)'}
               </small>
               <input
                 type="password"
@@ -176,7 +183,10 @@ function Welcome({ act, error, busy }) {
               {busy ? 'Kuting…' : modes[mode]} <ArrowRight />
             </button>
           </form>
-          
+          {['login','recover'].includes(mode) && <button type="button" className="link mt-4" disabled={busy} onClick={()=>pick(mode==='login'?'recover':'login')}>
+            {mode==='login'?'Kalit yo‘qoldimi? Profilni tiklash':'Kirishga qaytish'}
+          </button>}
+          <p className="muted text-xs mt-4">Ulush 16.0</p>
         </div>
       </div>
     </div>
@@ -226,10 +236,11 @@ function Reports({ db, mine }) {
           </button>
         </div>
       </div>
+      <p className="muted mb-3">Kalendar haftasi dushanbadan yakshanbagacha. Hisobotga tanlangan sanadagi arxiv xaridlari ham kiradi.</p>
       <section className="card filters">
         <div className="chips">
           {Object.entries({
-            week: 'Haftalik',
+            week: 'Kalendar haftasi',
             month: 'Oylik',
             year: 'Yillik',
             custom: 'Sana oralig‘i',
@@ -311,7 +322,7 @@ function Setup({ v, act, open, logout, credential }) {
     ref = useRef();
   return (
     <main className="wrap slim">
-      <h1>Sozlamalar</h1>
+      <h1>Sozlamalar</h1><p className="muted mb-3">Ulush 16.0</p>
       <section className="card stack">
         <div className="between">
           <h2>{v.title}</h2>
@@ -328,6 +339,10 @@ function Setup({ v, act, open, logout, credential }) {
           <Send />
           {v.linked ? 'Telegram ulangan' : 'Telegram bilan bog‘lash'}
         </button>
+        <button className="btn secondary" onClick={()=>open({type:'recovery'})}>
+          {v.recoveryReady?'Tiklash kodini yangilash':'Tiklash kodini olish'}
+        </button>
+        <p className="muted">Telefon yo‘qolsa, bu kod profilingizga qayta kirishga yordam beradi. Uni xavfsiz joyda saqlang. PIN o‘zgarsa, yangi tiklash kodi oling.</p>
         <button className="link" onClick={logout}>
           <LogOut />
           Chiqish va profil almashtirish
@@ -409,7 +424,7 @@ function Setup({ v, act, open, logout, credential }) {
             Umumiy xaridlar, to‘lovlar, arxiv va mahsulotlar. Shaxsiy hisoblar va kirish kalitlari
             kiritilmaydi.
           </p>
-          <button className="link" onClick={() => download({ house: v.house, db })}>
+          <button className="link" onClick={() => download({ version:16, house: v.house, db })}>
             JSON nusxasini olish
           </button>
           <input
@@ -423,7 +438,8 @@ function Setup({ v, act, open, logout, credential }) {
               if (!file) return;
               try {
                 const data = JSON.parse(await file.text());
-                if (confirm('Umumiy hisob va arxiv zaxiradagi ma’lumotlarga almashtirilsinmi?'))
+                if(data.house!==v.house||!Array.isArray(data.db?.expenses)||!Array.isArray(data.db?.archive))throw Error();
+                if (confirm('Hozir '+db.expenses.length+' ta xarid, '+db.archive.length+' ta arxiv bor. Nusxada '+data.db.expenses.length+' ta xarid, '+data.db.archive.length+' ta arxiv bor. Umumiy xaridlar, to‘lovlar, mahsulotlar va arxiv almashtiriladi. Avval hozirgi nusxani yuklab oling. Davom etasizmi?'))
                   act({ op: 'restore', file: data, confirm: true });
               } catch {
                 alert('JSON faylini tekshiring.');
@@ -433,6 +449,13 @@ function Setup({ v, act, open, logout, credential }) {
           <button className="link" onClick={() => ref.current.click()}>
             JSON faylidan tiklash
           </button>
+          <h2>Telegram hisobotlari</h2>
+          <p className="muted">Oxirgi 30 kundagi 24 tagacha yuborish. «Yuborildi» — Telegram xabarni qabul qilgan.</p>
+          {!v.deliveryLog?.length && <p>Hozircha hisobot yo‘q.</p>}
+          {v.deliveryLog?.map((x,n)=><div key={n} className="line between flex-wrap gap-2">
+            <span>{x.target}<small className="block muted">{new Date(x.time).toLocaleString('uz-UZ',{timeZone:'Asia/Tashkent'})}</small></span>
+            <b className={x.status==='sent'?'green':x.status==='queued'?'muted':'red'}>{{sent:'Yuborildi',queued:'Navbatda',cancelled:'Bekor qilindi',retry:'Qayta uriniladi',expired:'Yetkazilmadi'}[x.status]}</b>
+          </div>)}
           {v.pending > 0 && <p>Hisobotlar navbatda · {v.pending}</p>}
         </section>
       )}
@@ -447,8 +470,8 @@ function Telegram({ v, act, modal }) {
       {v.linked ? (
         <>
           <b className="green">Telegram ulangan</b>
-          <p>Umumiy xarid uchun «Non 12000», shaxsiy hisob uchun «shaxsiy taksi 25000» yuboring.</p>
-          <button className="btn secondary" onClick={() => act({ op: 'unlink' })}>
+          <p>«Non 12000» yozing va umumiy xaridni tasdiqlang. «shaxsiy taksi 25000» faqat shaxsiy hisobga yoziladi.</p>
+          <button className="btn secondary" onClick={() => (!v.group || confirm('Profil bilan birga uy guruhi ham uziladi. Davom etasizmi?')) && act({ op: 'unlink' })}>
             Telegramni uzish
           </button>
         </>
@@ -469,7 +492,7 @@ function Telegram({ v, act, modal }) {
           Bir martalik kod olish
         </button>
       )}
-      {v.me === 0 && v.linked && (
+      {v.me === 0 && (v.linked || v.group) && (
         <>
           <h2>Uy guruhi</h2>
           {v.group ? (
@@ -501,10 +524,28 @@ const headings = {
   telegram: 'Telegram bilan bog‘lash',
   finish: 'Haftani yakunlash',
   key: 'Shaxsiy kirish kaliti',
+  recovery:'Tiklash kodi',
   products: 'Doimiy mahsulotlar',
   profile: 'Mening profilim',
   install: 'Ilovani o‘rnatish',
 };
+const roster=db=>JSON.stringify(db.profiles.map(p=>p.removed?null:[p.uid,p.name]));
+function mergeHistory(r,v){
+  if(r.mine===undefined && v?.house===r.house && v.personalTag===r.personalTag)r.mine=v.mine;
+  if(r.db && !r.db.archive && v?.house===r.house && v.historyTag===r.historyTag)r.db.archive=v.db.archive;
+  return r;
+}
+function balanceWarning(db,entry,op){
+  if(!db.payments?.length)return true;
+  const next=db.expenses.filter(e=>e.id!==entry.id);
+  if(op==='edit')next.push(entry);
+  if(op==='add')next.push(entry);
+  const net=xs=>calculate(xs,db.profiles.length,db.payments).rows;
+  const before=net(db.expenses);
+  const changes=net(next).flatMap((r,i)=>r.net===before[i].net?[]:
+    [db.profiles[i].name+'   '+money(before[i].net)+' → '+money(r.net)]);
+  return !changes.length || confirm('Qaytarilgan pullar hisobda qoladi. Sof balans o‘zgaradi.\n'+changes.join('\n')+'\nDavom etasizmi?');
+}
 function Main() {
   const [v, view] = useState(null),
     [page, go] = useState('shared'),
@@ -513,14 +554,17 @@ function Main() {
     [err, error] = useState(''),
     [busy, wait] = useState(false),
     [offline, lost] = useState(false);
+  const latest=useRef(null);
+  latest.current=v;
   const auth = useRef({}),
     lock = useRef(false),
     gen = useRef(0);
   const open = (m) => {
     error('');
-    show(m ? { ...m, rev: v.rev } : null);
+    show(m ? { ...m, rev: v.rev,start:v.db.start,roster:roster(v.db) } : null);
   };
   function logout() {
+    if(!confirm('Chiqsangiz, qurilmadagi kirish kaliti o‘chadi. Kirish kaliti yoki tiklash kodini saqladingizmi?'))return;
     try {
       localStorage.removeItem('ulush-device');
     } catch {}
@@ -551,7 +595,7 @@ function Main() {
     error('');
     gen.current++;
     try {
-      const r = await request({ rev: modal?.rev ?? v?.rev, ...a }, credential);
+      const r = mergeHistory(await request({ rev: modal?.rev ?? v?.rev,historyTag:v?.historyTag,personalTag:v?.personalTag, ...a }, credential),v);
       if (r.key) {
         auth.current.key = r.key;
         try {
@@ -562,17 +606,31 @@ function Main() {
         params.delete('uy');
       }
       if (r.session) auth.current.session = r.session;
+      if(a.op==='importPrivate')alert('Tiklangan yozuvlar soni '+(r.mine.length-v.mine.length)+'. Takroriy yozuvlar o‘tkazib yuborildi.');
+      if(a.op==='restore')alert('Umumiy hisob tiklandi.');
       view(r);
       lost(false);
       show(
-        r.code
+        r.recoveryCode ? {type:'recovery',secret:r.recoveryCode,rev:r.rev} : r.code
           ? { type: 'telegram', code: r.code, kind: a.op, rev: r.rev }
           : r.key && a.op !== 'login'
             ? { type: 'key', rev: r.rev }
             : null,
       );
     } catch (e) {
-      if (e.status === 401 && v && a.op !== 'profile') {
+      if(e.status===409 && v && ['add','edit'].includes(a.op)){
+        try{
+          const n=await request({op:'read'});
+          view(n);
+          const now=(a.scope==='private'?n.mine:n.db.expenses).find(x=>x.id===a.entry.id);
+          if(n.db.start===modal.start && roster(n.db)===modal.roster && (a.op==='add'?!now:now && now.stamp===a.entry.stamp)){
+            show({...modal,rev:n.rev});
+            error('Hisob yangilandi. Yozganlaringiz saqlandi. Tekshirib, yana «Saqlash»ni bosing.');
+          }else error('Davr, sheriklar yoki xarid o‘zgardi. Yozganlaringiz oynada qoldi. Nusxalang va yangi holatni tekshiring.');
+          return;
+        }catch{}
+      }
+      if (e.status === 401 && v && !['profile','recoveryCode'].includes(a.op)) {
         view(null);
         show(null);
       }
@@ -591,9 +649,12 @@ function Main() {
       pending = true;
       const n = gen.current;
       try {
-        const next = await request({ op: 'read' });
+        const last=latest.current;
+        const next = await request({op:'read',poll:true,rev:last.rev,watch:last.watch,pending:last.pending,historyTag:last.historyTag,personalTag:last.personalTag});
         if (live && gen.current === n) {
-          view(next);
+          if(!next.unchanged)view(mergeHistory(next,last));
+          else if(next.deliveryLog)view({...last,pending:next.pending,deliveryLog:next.deliveryLog.map(x=>({...x,
+            target:typeof x.target==='number'?last.db.profiles[x.target]?.name||'Uzilgan profil':x.target}))});
           lost(false);
         }
       } catch (e) {
@@ -624,7 +685,10 @@ function Main() {
   const type = modal?.type,
     close = () => open(null),
     expense = modal?.expense;
-  const change = (entry) => act({ op: type, entry, scope: personal ? 'private' : 'shared' });
+  const change = (entry) => {
+    if(!personal && type!=='add' && !balanceWarning(db,entry,type))return;
+    return act({op:type,entry,scope:personal?'private':'shared',start:modal.start,roster:modal.roster});
+  };
   const alert = err && (
     <p className="warn14" role="alert">
       {err}
@@ -694,9 +758,19 @@ function Main() {
             </div>
           </div>
           <Expenses personal week={{ ...db, expenses: v.mine }} user={me} open={open} />
-          <button className="link mt-5" onClick={() => download({ personal: v.mine })}>
+          <button className="link mt-5" onClick={() => download({ version:16,house:v.house,uid:db.profiles[me].uid,personal:v.mine })}>
             Shaxsiy JSON nusxasini olish
           </button>
+          <label className="btn secondary mt-4 cursor-pointer">Shaxsiy JSON faylini tiklash
+            <input type="file" hidden accept=".json" onChange={async e=>{
+              const f=e.target.files[0]; e.target.value=''; if(!f)return;
+              try{
+                const file=JSON.parse(await f.text());
+                if(file.house!==v.house||file.uid!==db.profiles[me].uid||!Array.isArray(file.personal))throw Error();
+                if(confirm(file.personal.length+' ta shaxsiy yozuv tekshiriladi. Faqat yetishmayotganlari qo‘shiladi. Davom etasizmi?'))act({op:'importPrivate',file,confirm:true});
+              }catch{alert('Shu profilga tegishli shaxsiy nusxani tanlang.')}
+            }}/>
+          </label>
         </main>
       ) : page === 'archive' && !w ? (
         <History archive={db.archive} show={(i) => week(db.archive[i].end)} />
@@ -719,7 +793,18 @@ function Main() {
         >
           {alert}
           <fieldset disabled={busy} className="min-w-0">
-            {type === 'key' ? (
+            {type==='recovery' ? modal.secret ? <div className="stack">
+              <p>Bir martalik kodni hozir xavfsiz joyga ko‘chiring. Yopilgach qayta ko‘rinmaydi. Uni boshqalarga yubormang.</p>
+              <CopyBox label="Tiklash kodi" text={modal.secret}/>
+              <button className="btn primary" onClick={close}>Saqladim</button>
+            </div> : <form className="stack" onSubmit={e=>{
+              e.preventDefault();
+              act({op:'recoveryCode',pin:new FormData(e.currentTarget).get('pin')});
+            }}>
+              <p>Yangi kod avvalgi tiklash kodini bekor qiladi. Kirish kaliti o‘zgarmaydi.</p>
+              {db.profiles[me].pin && <label className="field">Amaldagi PIN-kod<input required name="pin" type="password" inputMode="numeric" maxLength={4} pattern="[0-9]{4}"/></label>}
+              <button className="btn primary">Kod yaratish</button>
+            </form> : type === 'key' ? (
               <div className="stack">
                 <p>
                   Bu kalit profilingizga boshqa qurilmadan kirish uchun kerak. Uni xavfsiz joyga
@@ -771,7 +856,7 @@ function Main() {
                 personal={personal}
                 save={(e) => change({ ...e, stamp: expense?.stamp })}
               />
-              {expense && !personal && expense.author===me && expense.payer===me && <button className="btn secondary w-full mt-4" onClick={()=>confirm('Xarid umumiy hisobdan chiqarilib, shaxsiy hisobingizga ko‘chirilsinmi? Balanslar qayta hisoblanadi.') && act({op:'movePrivate',id:expense.id,stamp:expense.stamp})}>Shaxsiyga ko‘chirish</button>}</>
+              {expense && !personal && expense.author===me && expense.payer===me && <button className="btn secondary w-full mt-4" onClick={()=>confirm('Xarid umumiy hisobdan chiqarilib, shaxsiy hisobingizga ko‘chirilsinmi? Balanslar qayta hisoblanadi.') && balanceWarning(db,expense,'delete') && act({op:'movePrivate',id:expense.id,stamp:expense.stamp})}>Shaxsiyga ko‘chirish</button>}</>
             )}
           </fieldset>
         </Dialog>

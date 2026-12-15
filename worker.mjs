@@ -8,7 +8,7 @@ const reply = (data, status = 200) => Response.json(data, { status, headers });
 let cached;
 async function localKey(db){
  if(cached?.db===db)return cached.key;
- if(!await db.prepare('SELECT 1 FROM homes LIMIT 1').first())throw Error('Baza bo‘sh');
+
  await db.prepare('CREATE TABLE IF NOT EXISTS ulush_site_key(id INTEGER PRIMARY KEY,token TEXT NOT NULL)').run();
  await db.prepare('INSERT OR IGNORE INTO ulush_site_key VALUES(1,?)').bind(Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('')).run();
  const {token:key}=await db.prepare('SELECT token FROM ulush_site_key WHERE id=1').first();
@@ -40,7 +40,19 @@ export default {
         const db=env.DB;
         if(!db)return reply({error:'DB ulanmagan.'},503);
         const key=await localKey(db);
-        const result=await api14(request,{DB:db,ULUSH_RELAY_KEY:key,BOT:env.BOT},ctx);
+        const raw = await request.text();
+        let action;
+        try { action = JSON.parse(raw) } catch { return reply({error:'So‘rov formati xato.'},400) }
+        if(!action?.op) return reply({error:'Amal tanlanmadi.'},400);
+        let result;
+        for(let i=0; i<3; i++){
+          try {
+            result = await api14(request,{DB:db,ULUSH_RELAY_KEY:key,BOT:env.BOT},ctx,action);
+            break;
+          } catch(e) {
+            if(e.status!==409 || action.op!=='add' || !action.start || i===2) throw e;
+          }
+        }
         return reply(result);
       }catch(err){
         if(err.status && [400,401,403,409,429].includes(err.status))return reply({error:err.message},err.status);
