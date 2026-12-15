@@ -203,7 +203,7 @@ function Welcome({ act, error, busy }) {
           {['login','recover'].includes(mode) && <button type="button" className="link mt-4" disabled={busy} onClick={()=>pick(mode==='login'?'recover':'login')}>
             {mode==='login'?'Kalit yo‘qoldimi? Profilni tiklash':'Kirishga qaytish'}
           </button>}
-          <p className="muted text-xs mt-4">Ulush 16.2</p>
+          <p className="muted text-xs mt-4">Ulush 16.2.1</p>
         </div>
       </div>
     </div>
@@ -339,7 +339,7 @@ function Setup({ v, act, open, logout, credential }) {
     ref = useRef();
   return (
     <main className="wrap slim">
-      <h1>Sozlamalar</h1><p className="muted mb-3">Ulush 16.2</p>
+      <h1>Sozlamalar</h1><p className="muted mb-3">Ulush 16.2.1</p>
       <section className="card stack">
         <div className="between">
           <h2>{v.title}</h2>

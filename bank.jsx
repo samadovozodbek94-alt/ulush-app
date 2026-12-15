@@ -5,7 +5,7 @@ import {today,isAmount} from './core.mjs'
 const fmt=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' so‘m'
 function date(v){
  if(v instanceof Date)return v.toISOString().slice(0,10)
- let a=String(v).match(/^(\d{2,4})[./-](\d\d)[./-](\d{2,4})(?:\s|T|$)/)
+ let a=String(v).match(/^(\d{2,4})[./-](\d\d)[./-](\d{2,4})(?:,|\s|T|$)/)
  if(!a)return ''
  const s=(a[1].length===4?a.slice(1):a.slice(1).reverse()).join('-')
  return /^20\d\d-\d\d-\d\d$/.test(s)&&s<=today()&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().startsWith(s)?s:''
@@ -53,17 +53,23 @@ async function table(f){
 }
 const rules=[/sana|date|дата/i,/merchant|izoh|описание|название|магазин|description|do.?.?kon|nomi|назначение/i,/chiqim|debit|расход|дебет|списан|xarajat/i,/amount|summa|сумма/i,/type|turi|тип|вид операции/i,/currency|валют|valyuta/i]
 const match=(r,i)=>r.findIndex(x=>rules[i].test(String(x)))
-async function parseRows(data,c,mode){
+async function parseRows(data,c,mode,h){
+ const status=h.findIndex(x=>/статус платежа/i.test(x)),fee=h.findIndex(x=>/^комиссия$/i.test(String(x).trim()))
+
  const count=new Map(),out=[]
  for(const r of data){
  const day=date(r[c[0]]),name=String(r[c[1]]??'').trim().replace(/(?:\d[ -]?){12,19}/g,'••••').slice(0,100)
  const n=amount(r[c[2]]),type=String(r[c[3]]??''),unit=String(r[c[4]]??'').trim()
+ const sign=type.trim().replace(/[−–]/g,'-')
+ if(sign==='+'||mode==='click'&&sign!=='-'||status>=0&&!/^успешно провед[её]н$/i.test(String(r[status]).trim()))continue
  if(!day||!name||!isAmount(Math.abs(n))||/kirim|refund|возврат|зачисл|приход|credit|cashback|qaytar|поступлен|пополн|income/i.test(type+' '+name)||unit&&!/^(uzs|860|сум|so[‘’'ʻ]?m)$/i.test(unit)||mode==='minus'&&n>=0||mode==='plus'&&n<=0)continue
  const raw=JSON.stringify([day,name.toLowerCase().replace(/\s+/g,' '),Math.abs(n),r[c[0]]])
  const number=(count.get(raw)||0)+1;count.set(raw,number)
  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw+'#'+number))
  const id='bank-'+Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')
  out.push({id,title:name,day,time:Date.parse(day+'T12:00:00+05:00'),amount:Math.abs(n),items:[],similar:number>1})
+ const commission=amount(r[fee])
+ if(mode==='click'&&isAmount(commission))out.push({...out.at(-1),id:id+'-fee',amount:commission,title:('Komissiya · '+name).slice(0,100)})
  }
  return out
 }
@@ -83,15 +89,15 @@ export default function Bank({v,act,busy}){
  if(!h||h.length<3||rows.length<=k+1||rows.length>5001)throw Error()
  const debit=match(h,2)
  C([match(h,0),match(h,1),debit>=0?debit:match(h,3),match(h,4),match(h,5)])
- M(debit>=0?'plus':'minus');D(rows.slice(k))
+ M(match(h,4)>=0&&rows.slice(k+1).some(r=>/^[-−–+]$/.test(String(r[match(h,4)]).trim()))?'click':debit>=0?'plus':'minus');D(rows.slice(k))
  }catch{N('Fayl o‘qilmadi. Ustun nomlari bor CSV yoki XLSX tanlang. PDF matnli va jadvali sodda bo‘lishi kerak.')}
  finally{B(false)}
  }
  async function preview(){
  B(true)
  try{
- const a=await parseRows(data.slice(1),c,mode);L(a)
- N(a.length+' ta mos qator topildi. Sana, izoh va summalarni asl ko‘chirma bilan solishtiring. Ayrim qatorlar tushib qolishi mumkin.')
+ const a=await parseRows(data.slice(1),c,mode,data[0]);L(a)
+ N((mode==='click'?'Click · Kirimlar va kasrli summalar chiqarib tashlandi. O‘tkazmalarni tekshiring. Komissiya alohida tanlanadi. ':'')+a.length+' ta mos qator topildi. Sana, izoh va summalarni asl ko‘chirma bilan solishtiring. Ayrim qatorlar tushib qolishi mumkin.')
  }catch{N('Ustunlarni tekshiring.')}finally{B(false)}
  }
  function save(){
@@ -107,8 +113,8 @@ export default function Bank({v,act,busy}){
  <label className="btn secondary">Fayl tanlash<input hidden type="file" accept=".csv,.xlsx,.pdf" disabled={busy||loading} onChange={e=>{load(e.target.files[0]);e.target.value=''}}/></label>
  {data.length>0&&<>
  {['Sana','Do‘kon yoki izoh','Xarajat summasi','Operatsiya turi','Valyuta'].map((x,i)=><label className="field" key={x}>{x}<select style={{width:'100%',padding:10,border:'1px solid #cecce3',borderRadius:10}} disabled={loading||busy} value={c[i]} onChange={e=>{C(c.map((n,j)=>j===i?+e.target.value:n));L([]);N('')}}><option value="-1">{i<3?'Tanlang':'Mavjud emas'}</option>{data[0].map((h,j)=><option value={j} key={j}>{String(h||j+1)}</option>)}</select></label>)}
- <label className="field">Chiqim qanday yozilgan?<select value={mode} disabled={loading||busy} onChange={e=>{M(e.target.value);L([]);N('')}}><option value="minus">Manfiy (−25 000)</option><option value="plus">Musbat (25 000) · kirimlarni tekshiring</option></select></label>
- <button className="btn secondary" disabled={busy||loading||c.slice(0,3).includes(-1)||new Set(c.filter(n=>n>=0)).size!==c.filter(n=>n>=0).length} onClick={preview}>Xarajatlarni aniqlash</button>
+ <label className="field">Chiqim qanday yozilgan?<select value={mode} disabled={loading||busy} onChange={e=>{M(e.target.value);L([]);N('')}}><option value="click">Click · operatsiya turi «−»</option><option value="minus">Manfiy (−25 000)</option><option value="plus">Musbat (25 000) · kirimlarni tekshiring</option></select></label>
+ <button className="btn secondary" disabled={busy||loading||(mode==="click"&&c[3]<0)||c.slice(0,3).includes(-1)||new Set(c.filter(n=>n>=0)).size!==c.filter(n=>n>=0).length} onClick={preview}>Xarajatlarni aniqlash</button>
  </>}
  <p role="status">{loading?'O‘qilmoqda…':note}</p>
  {!!list.length&&<>
