@@ -18,6 +18,7 @@ async function build() {
   const js = (
     await esbuild.build({
       entryPoints: ['main.jsx'],
+      external: ['/bank-pdf.mjs'],
       write: false,
       bundle: true,
       jsx: 'automatic',
@@ -48,6 +49,7 @@ async function build() {
     target: 'es2022',
     outfile: 'dist/server/index.js',
     define: {
+      BANK_PDF: JSON.stringify(read('node_modules/pdfjs-dist/build/pdf.min.mjs')), BANK_WORKER: JSON.stringify(read('node_modules/pdfjs-dist/build/pdf.worker.min.mjs')),
       PWA_ICONS: JSON.stringify(icons),
       PWA_SW: JSON.stringify(read('pwa/sw.js')),
       PWA_MANIFEST: JSON.stringify(read('pwa/manifest.webmanifest')),

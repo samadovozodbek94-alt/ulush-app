@@ -23,6 +23,7 @@ export default {
         new Response(request.method === 'HEAD' ? null : body, {
           headers: { ...headers, 'content-type': type, ...options },
         });
+      if(url.pathname==='/bank-pdf.mjs'||url.pathname==='/bank-worker.mjs')return asset(url.pathname==='/bank-pdf.mjs'?BANK_PDF:BANK_WORKER,'text/javascript;charset=utf-8');
       if (url.pathname === '/manifest.webmanifest')
         return asset(PWA_MANIFEST, 'application/manifest+json; charset=utf-8');
       if (url.pathname === '/sw.js')

@@ -1,3 +1,4 @@
+import Bank from "./bank.jsx";
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -202,7 +203,7 @@ function Welcome({ act, error, busy }) {
           {['login','recover'].includes(mode) && <button type="button" className="link mt-4" disabled={busy} onClick={()=>pick(mode==='login'?'recover':'login')}>
             {mode==='login'?'Kalit yo‘qoldimi? Profilni tiklash':'Kirishga qaytish'}
           </button>}
-          <p className="muted text-xs mt-4">Ulush 16.1.1</p>
+          <p className="muted text-xs mt-4">Ulush 16.2</p>
         </div>
       </div>
     </div>
@@ -338,7 +339,7 @@ function Setup({ v, act, open, logout, credential }) {
     ref = useRef();
   return (
     <main className="wrap slim">
-      <h1>Sozlamalar</h1><p className="muted mb-3">Ulush 16.1.1</p>
+      <h1>Sozlamalar</h1><p className="muted mb-3">Ulush 16.2</p>
       <section className="card stack">
         <div className="between">
           <h2>{v.title}</h2>
@@ -620,7 +621,7 @@ function Main() {
         params.delete('uy');
       }
       if (r.session) auth.current.session = r.session;
-      if(a.op==='importPrivate')alert('Tiklangan yozuvlar soni '+(r.mine.length-v.mine.length)+'. Takroriy yozuvlar o‘tkazib yuborildi.');
+      if(a.op==='importPrivate')alert('Qo‘shilgan yozuvlar soni '+(r.mine.length-v.mine.length)+'. Takroriy yozuvlar o‘tkazib yuborildi.');
       if(a.op==='restore')alert('Umumiy hisob tiklandi.');
       view(r);
       lost(false);
@@ -703,7 +704,7 @@ function Main() {
     if(!personal && type!=='add' && !balanceWarning(db,entry,type))return;
     return act({op:type,entry,scope:personal?'private':'shared',start:modal.start,roster:modal.roster});
   };
-  const alert = err && (
+  const errorPanel = err && (
     <p className="warn14" role="alert">
       {err}
     </p>
@@ -748,7 +749,7 @@ function Main() {
         </div>
       </header>
       {offline && <p className="warn14">Aloqa uzildi. Qayta ulanmoqda…</p>}
-      {!modal && alert}
+      {!modal && errorPanel}
       {page === 'settings' ? (
         <Setup v={v} act={act} open={open} logout={logout} />
       ) : page === 'reports' ? (
@@ -771,6 +772,7 @@ function Main() {
               </span>
             </div>
           </div>
+          <Bank v={v} act={act} busy={busy} />
           <Expenses personal week={{ ...db, expenses: v.mine }} user={me} open={open} />
           <button className="link mt-5" onClick={() => download({ version:16,house:v.house,uid:db.profiles[me].uid,personal:v.mine })}>
             Shaxsiy JSON nusxasini olish
@@ -805,7 +807,7 @@ function Main() {
           title={(personal && ['add', 'edit'].includes(type) ? 'Shaxsiy · ' : '') + headings[type]}
           close={close}
         >
-          {alert}
+          {errorPanel}
           <fieldset disabled={busy} className="min-w-0">
             {type==='recovery' ? modal.secret ? <div className="stack">
               <p>Bir martalik kodni hozir xavfsiz joyga ko‘chiring. Yopilgach qayta ko‘rinmaydi. Uni boshqalarga yubormang.</p>

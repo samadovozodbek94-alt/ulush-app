@@ -14,6 +14,7 @@ const out = buildSync({
   define: { INSTALL_QR: '"qr"' },
   bundle: true,
   platform: 'node',
+  external: ['/bank-pdf.mjs'],
   packages: 'external',
   write: false,
 });
